@@ -5,6 +5,58 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
 
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
+/// 把「按 Latin-1 误解码出来的中文」（mojibake，如 GBK 的 "张" 变成 "ÕÅ"）还原成中文。
+///
+/// lofty 读 ID3v1 / 老式 ID3v2（encoding=0）标签时按 ISO-8859-1 解码：GBK 字节
+/// 0xA1..0xFF 会一一映射成 U+00A1..U+00FF。检测这种特征，把码点还原成字节再按
+/// GBK 解码；只有解码结果里出现中日韩汉字才采纳，避免误伤法语 café 这类真 Latin-1。
+fn fix_mojibake(s: &str) -> String {
+    if s.is_empty() || !s.chars().any(|c| ('\u{00a1}'..='\u{00ff}').contains(&c)) {
+        return s.to_string();
+    }
+    let bytes: Vec<u8> = s
+        .chars()
+        .filter_map(|c| {
+            let u = c as u32;
+            if u <= 0xff {
+                Some(u as u8)
+            } else {
+                None // 串里已有真正的汉字/其它字符，说明不是纯 mojibake，交给下面的判断
+            }
+        })
+        .collect();
+    // 只有原串每个字符都在 Latin-1 范围内才尝试，否则保持原样
+    if bytes.len() != s.chars().count() {
+        return s.to_string();
+    }
+    let (fixed, _, _) = encoding_rs::GBK.decode(&bytes);
+    let fixed = fixed.into_owned();
+    let has_cjk = fixed
+        .chars()
+        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    if has_cjk {
+        fixed
+    } else {
+        s.to_string()
+    }
+}
+
+/// 文件名（路径）解码：Linux 下文件名是原始字节，可能是 GBK；用与 .lrc 相同的
+/// UTF-8→GBK 回退逻辑。Windows 下文件名本身是 UTF-16，to_string_lossy 不会乱码。
+fn os_str_to_string(s: &std::ffi::OsStr) -> String {
+    #[cfg(unix)]
+    {
+        crate::lyrics::decode_bytes(s.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned()
+    }
+}
+
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "ape", "alac", "dsf", "dff", "aiff",
     "aif", "mka", "webm",
@@ -140,6 +192,36 @@ pub fn scan_folders_incremental(roots: &[PathBuf], old: &[Song]) -> Vec<Song> {
     out
 }
 
+/// 按旧顺序重排扫描结果：仍在的歌保持原位，真正新增的歌按标题追加到末尾。
+///
+/// 这样后台增量扫描不会打乱用户自己打乱过的顺序；删除的歌自然消失。
+/// old 为空（首次扫描）时给一个按标题的稳定初始顺序。
+pub fn reorder_like(old: &[Song], scanned: Vec<Song>) -> Vec<Song> {
+    let by_title = |a: &Song, b: &Song| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then(a.artist.cmp(&b.artist))
+    };
+    if old.is_empty() {
+        let mut v = scanned;
+        v.sort_by(by_title);
+        return v;
+    }
+    let mut by_path: HashMap<PathBuf, Song> =
+        scanned.into_iter().map(|s| (s.path.clone(), s)).collect();
+    let mut out = Vec::with_capacity(by_path.len());
+    for o in old {
+        if let Some(s) = by_path.remove(&o.path) {
+            out.push(s);
+        }
+    }
+    let mut rest: Vec<Song> = by_path.into_values().collect();
+    rest.sort_by(by_title);
+    out.extend(rest);
+    out
+}
+
 // ---------------- 播放列表缓存（秒开） ----------------
 
 #[derive(Default, Serialize, Deserialize)]
@@ -153,7 +235,8 @@ pub struct LibraryCache {
     pub songs: Vec<Song>,
 }
 
-pub const CACHE_VERSION: u32 = 1;
+// v2：标签/文件名乱码修复后，需要强制重扫一次把旧的乱码标签换成正确的
+pub const CACHE_VERSION: u32 = 2;
 
 pub fn cache_path() -> PathBuf {
     crate::config::Config::path()
@@ -186,11 +269,11 @@ pub fn save_cache(c: &LibraryCache) {
 }
 
 pub fn read_song(path: &Path) -> Option<Song> {
+    // 文件名可能是 GBK 字节（Linux），不能直接 to_str()，否则中文变"未知"或乱码
     let file_stem = path
         .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("未知")
-        .to_string();
+        .map(os_str_to_string)
+        .unwrap_or_else(|| "未知".to_string());
 
     // 文件名常见形式： "01. 艺术家 - 标题" / "标题 - 艺术家"
     let (mut fn_artist, mut fn_title) = (String::new(), file_stem.clone());
@@ -212,9 +295,10 @@ pub fn read_song(path: &Path) -> Option<Song> {
         duration_ms = tagged.properties().duration().as_millis() as u64;
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(tag) = tag {
-            title = tag.title().map(|s| s.to_string()).unwrap_or_default();
-            artist = tag.artist().map(|s| s.to_string()).unwrap_or_default();
-            album = tag.album().map(|s| s.to_string()).unwrap_or_default();
+            // lofty 对老标签按 Latin-1 解码，GBK 中文会变 mojibake，这里还原
+            title = tag.title().as_deref().map(fix_mojibake).unwrap_or_default();
+            artist = tag.artist().as_deref().map(fix_mojibake).unwrap_or_default();
+            album = tag.album().as_deref().map(fix_mojibake).unwrap_or_default();
         }
     }
 
@@ -272,6 +356,62 @@ mod tests {
         b.extend_from_slice(&8u32.to_le_bytes());
         b.extend_from_slice(&[0u8; 8]);
         b
+    }
+
+    fn song(path: &str, title: &str) -> Song {
+        Song {
+            path: PathBuf::from(path),
+            title: title.into(),
+            artist: String::new(),
+            album: String::new(),
+            duration_ms: 0,
+            sig: FileSig::default(),
+        }
+    }
+
+    #[test]
+    fn reorder_like_keeps_user_order_and_appends_new() {
+        // 用户打乱后的顺序：c, a, b
+        let old = vec![
+            song("/m/c.mp3", "C"),
+            song("/m/a.mp3", "A"),
+            song("/m/b.mp3", "B"),
+        ];
+        // 扫描结果（walkdir 序）+ 一首新歌 d
+        let scanned = vec![
+            song("/m/a.mp3", "A"),
+            song("/m/b.mp3", "B"),
+            song("/m/c.mp3", "C"),
+            song("/m/d.mp3", "D"),
+        ];
+        let out = reorder_like(&old, scanned);
+        let paths: Vec<_> = out.iter().map(|s| s.path.to_string_lossy().into_owned()).collect();
+        assert_eq!(paths, ["/m/c.mp3", "/m/a.mp3", "/m/b.mp3", "/m/d.mp3"],
+                   "旧歌保持用户顺序，新歌 d 追加到末尾");
+    }
+
+    #[test]
+    fn reorder_like_drops_deleted_songs() {
+        let old = vec![song("/m/a.mp3", "A"), song("/m/gone.mp3", "Gone")];
+        let scanned = vec![song("/m/a.mp3", "A")];
+        let out = reorder_like(&old, scanned);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].path, PathBuf::from("/m/a.mp3"));
+    }
+
+    #[test]
+    fn mojibake_gbk_chinese_is_repaired() {
+        // GBK "张杰" 的字节被当作 Latin-1 解码后的字符串
+        let gbk_bytes = encoding_rs::GBK.encode("张杰").0;
+        let mojibake: String = gbk_bytes.iter().map(|&b| char::from_u32(b as u32).unwrap()).collect();
+        assert_eq!(fix_mojibake(&mojibake), "张杰");
+    }
+
+    #[test]
+    fn mojibake_leaves_real_latin1_and_clean_utf8_alone() {
+        assert_eq!(fix_mojibake("café"), "café"); // 真 Latin-1，解码不出汉字→不动
+        assert_eq!(fix_mojibake("周杰伦"), "周杰伦"); // 已是正确 UTF-8→不动
+        assert_eq!(fix_mojibake(""), "");
     }
 
     #[test]

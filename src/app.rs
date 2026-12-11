@@ -118,6 +118,12 @@ pub struct App {
 
     seeking: bool,
     seek_value: f64,
+    /// 启动恢复：mpv 异步 loadfile 完成后要跳到的位置（秒）。None=不需要跳转
+    pending_seek: Option<f64>,
+    /// 播放进度写盘节流：每 5 秒记一次 last_position，避免每帧写磁盘
+    last_progress_save: Option<Instant>,
+    /// 列表已自动滚动到的当前曲目；仅当 current 变化时滚一次，不打断手动滚动
+    last_scrolled_song: Option<usize>,
     /// 刚切歌后短时间内忽略残余的结束状态，防止连锁跳歌
     eof_guard_until: Option<Instant>,
     /// 本曲的“播放结束”是否已处理过（每曲只切一次）
@@ -186,6 +192,9 @@ impl App {
             applied_gain: None,
             seeking: false,
             seek_value: 0.0,
+            pending_seek: None,
+            last_progress_save: None,
+            last_scrolled_song: None,
             eof_guard_until: None,
             ended_for_track: false,
             track_started_at: Instant::now(),
@@ -205,18 +214,47 @@ impl App {
             overlay_started: false,
         };
         // 秒开：先把上次缓存的播放列表填进去，用户立刻能看到/播放，
-        // 不必等全库 lofty 读标签。后台再慢慢做增量刷新。
-        if let Some(cache) = library::load_cache() {
+        // 不必等全库 lofty 读标签。缓存里存的就是上次看到的顺序（含用户打乱后的结果），
+        // 所以这里原样恢复，不再按时间种子重新 shuffle —— 只有用户点「打乱」才重排。
+        let had_cache = if let Some(cache) = library::load_cache() {
             app.songs = cache.songs;
             app.library_folders = cache.folders;
-            if app.cfg.shuffle {
-                shuffle(&mut app.songs);
-            }
-            if !app.songs.is_empty() {
-                app.status = format!(
-                    "已载入上次的曲库（{} 首），后台增量更新中…",
-                    app.songs.len()
-                );
+            !app.songs.is_empty()
+        } else {
+            false
+        };
+        if !had_cache && app.cfg.shuffle {
+            // 缓存失效要全量重扫，列表会回到标题序，「已打乱」标记不再成立
+            app.cfg.shuffle = false;
+        }
+        // 恢复「原顺序」能力：打乱前的顺序随配置落盘，重启后仍可一键还原
+        app.original_order = app.cfg.original_order.clone();
+        if had_cache {
+            app.status = format!(
+                "已载入上次的曲库（{} 首），后台增量更新中…",
+                app.songs.len()
+            );
+        }
+        // 恢复上次播放的歌曲与进度：loadfile 是异步的，先记下 pending_seek，
+        // 等 poll_mpv 拿到真实时长后再 seek 过去并继续播放。
+        if let Some(p) = app.cfg.last_playing.clone() {
+            if let Some(i) = app.songs.iter().position(|s| s.path.to_string_lossy() == p.as_str()) {
+                let song = app.songs[i].clone();
+                app.current = Some(i);
+                app.position = app.cfg.last_position.max(0.0);
+                app.duration = if song.duration_ms > 0 {
+                    song.duration_ms as f64 / 1000.0
+                } else {
+                    0.0
+                };
+                app.pending_seek = Some(app.position);
+                app.apply_gain(&song);
+                app.load_lyrics_for(&song);
+                if let Some(m) = &app.mpv {
+                    m.set_volume(app.cfg.volume);
+                    m.load(&song.path.to_string_lossy(), true);
+                }
+                app.status = format!("已恢复上次播放：{}", song.display());
             }
         }
         // 文件夹列表变了（新增/删除），缓存可能整批失效，强制全量；否则增量。
@@ -250,8 +288,10 @@ impl App {
         std::thread::spawn(move || {
             let t0 = std::time::Instant::now();
             // 增量：签名未变的文件直接复用旧标签，只对新文件/改动文件读 lofty
-            let mut all = library::scan_folders_incremental(&folders, &old);
-            sort_songs(&mut all);
+            let all = library::scan_folders_incremental(&folders, &old);
+            // 保持上次看到的顺序（用户打乱过就维持打乱序），只把新增的歌追加到末尾；
+            // 不再无条件按标题重排，否则每次启动/扫描列表都会变。
+            let all = library::reorder_like(&old, all);
             if debug {
                 eprintln!(
                     "[scan] {:.2}s, {} songs (old cache {})",
@@ -278,7 +318,7 @@ impl App {
             },
             None => None,
         };
-        if let Some(mut songs) = received {
+        if let Some(songs) = received {
             self.scan_rx = None;
             // 缓存写的是 shuffle 前的稳定顺序，下次秒开再按当前设置决定是否打乱
             library::save_cache(&library::LibraryCache {
@@ -290,9 +330,8 @@ impl App {
             self.library_cache_valid = true;
 
             let cur_path = self.current.and_then(|i| self.songs.get(i).map(|s| s.path.clone()));
-            if self.cfg.shuffle {
-                shuffle(&mut songs);
-            }
+            // 不再按 cfg.shuffle 重新随机：顺序由缓存/扫描结果原样决定，
+            // 只有用户点「打乱」按钮才 change 顺序（见 shuffle_playlist）。
             self.songs = songs;
             self.current = cur_path.and_then(|p| self.songs.iter().position(|s| s.path == p));
             if let Some(idx) = self.current {
@@ -415,6 +454,15 @@ impl App {
         );
     }
 
+    /// 把当前列表顺序写进缓存，保证重启后看到的就是此刻的顺序（含打乱结果）
+    fn save_library_order(&self) {
+        library::save_cache(&library::LibraryCache {
+            version: library::CACHE_VERSION,
+            folders: self.cfg.music_folders.clone(),
+            songs: self.songs.clone(),
+        });
+    }
+
     /// 打乱歌单顺序：直接重排列表本身，下一首就是列表里的下一首
     fn shuffle_playlist(&mut self) {
         if self.songs.len() < 2 {
@@ -428,6 +476,10 @@ impl App {
         }
         shuffle(&mut self.songs);
         self.current = cur_path.and_then(|p| self.songs.iter().position(|s| s.path == p));
+        // 把打乱结果与原始顺序都落盘：重启后保持这个顺序，且仍能一键还原
+        self.cfg.original_order = self.original_order.clone();
+        self.cfg.save();
+        self.save_library_order();
         let pos = self
             .current
             .map(|i| format!("（当前曲目现在第 {} 位）", i + 1))
@@ -454,6 +506,9 @@ impl App {
         sort_songs(&mut rest);
         self.songs.extend(rest);
         self.current = cur_path.and_then(|p| self.songs.iter().position(|s| s.path == p));
+        self.cfg.original_order = None;
+        self.cfg.save();
+        self.save_library_order();
         self.status = "已恢复原始顺序。".to_string();
     }
 
@@ -487,8 +542,32 @@ impl App {
         // loadfile 是异步的：给 mpv 500ms 完成切换，期间收到的结束信号一律丢弃
         self.eof_guard_until = Some(Instant::now() + Duration::from_millis(500));
         self.last_scrolled = None;
+        self.last_scrolled_song = Some(idx);
         self.load_lyrics_for(&song);
+        // 记住正在播的曲目，进度由 update 里的节流逻辑持续更新
+        self.cfg.last_playing = Some(song.path.to_string_lossy().into_owned());
+        self.cfg.last_position = 0.0;
+        self.cfg.save();
         self.status = format!("正在播放：{}", song.display());
+    }
+
+    /// 节流持久化播放进度：每 5 秒写一次，避免每帧写盘
+    fn remember_progress(&mut self) {
+        let due = self
+            .last_progress_save
+            .map(|t| t.elapsed() >= Duration::from_secs(5))
+            .unwrap_or(true);
+        if !due {
+            return;
+        }
+        self.last_progress_save = Some(Instant::now());
+        if let Some(i) = self.current {
+            if let Some(song) = self.songs.get(i) {
+                self.cfg.last_playing = Some(song.path.to_string_lossy().into_owned());
+                self.cfg.last_position = self.position.max(0.0);
+                self.cfg.save();
+            }
+        }
     }
 
     /// 结算并施加等响度增益；没有数据且允许自动测量时，顺带起个后台测量
@@ -821,6 +900,22 @@ impl App {
             self.playing = !paused;
         }
 
+        // 启动恢复：mpv loadfile 异步，等拿到真实时长后跳到上次的位置（只跳一次）
+        if let Some(target) = self.pending_seek {
+            if dur > 0.0 {
+                self.pending_seek = None;
+                if let Some(m) = &self.mpv {
+                    m.seek_abs(target);
+                }
+                // 刚恢复时位置已从 0 跳到 target，给一小段保护窗避免瞬时 EOF 误判
+                self.eof_guard_until = Some(Instant::now() + Duration::from_millis(500));
+                self.track_started_at = Instant::now();
+                if std::env::var_os("HWPLAYER_DEBUG").is_some() {
+                    eprintln!("[resume] seek to {:.2}s", target);
+                }
+            }
+        }
+
         if std::env::var_os("HWPLAYER_DEBUG").is_some() {
             static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1133,6 +1228,8 @@ impl App {
                 });
                 ui.separator();
                 let mut clicked = None;
+                let mut new_scroll_song = None;
+                let scrolled_song = self.last_scrolled_song;
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -1149,9 +1246,18 @@ impl App {
                             if resp.clicked() {
                                 clicked = Some(i);
                             }
+                            // 正在播放的曲目滚到可见处；只在 current 变化时触发一次，
+                            // 不打断用户自己拖动滚动条（和歌词区同一套思路）
+                            if selected && scrolled_song != Some(i) {
+                                resp.scroll_to_me(Some(egui::Align::Center));
+                                new_scroll_song = Some(i);
+                            }
                             resp.on_hover_text(s.path.to_string_lossy().to_string());
                         }
                     });
+                if let Some(i) = new_scroll_song {
+                    self.last_scrolled_song = Some(i);
+                }
                 if let Some(i) = clicked {
                     self.play_index(i);
                 }
@@ -1190,11 +1296,13 @@ impl App {
             let mut cur = if self.seeking { self.seek_value } else { self.position };
             ui.horizontal(|ui| {
                 ui.label(fmt_time(cur));
-                let width = (ui.available_width() - 110.0).max(120.0);
-                let resp = ui.add_sized(
-                    [width, 22.0],
-                    egui::Slider::new(&mut cur, 0.0..=dur.max(1.0)).show_value(false),
-                );
+                // egui 0.32 的 Slider 用 spacing.slider_width 分配宽度，add_sized 会被忽略；
+                // 这里临时把 slider_width 设为可用宽度，进度条就会跟着窗口一起拉长。
+                let width = (ui.available_width() - 60.0).max(120.0);
+                let resp = ui.scope(|ui| {
+                    ui.spacing_mut().slider_width = width;
+                    ui.add(egui::Slider::new(&mut cur, 0.0..=dur.max(1.0)).show_value(false))
+                }).inner;
                 if resp.drag_started() {
                     self.seeking = true;
                 }
@@ -2156,6 +2264,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_hotkeys(ctx);
         self.poll_mpv();
+        self.remember_progress();
         self.poll_download();
         self.poll_loudness();
         self.poll_scan();
@@ -2200,12 +2309,24 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        if let Some(i) = self.current {
+            if let Some(song) = self.songs.get(i) {
+                self.cfg.last_playing = Some(song.path.to_string_lossy().into_owned());
+                self.cfg.last_position = self.position.max(0.0);
+            }
+        }
         self.cfg.save();
     }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
+        if let Some(i) = self.current {
+            if let Some(song) = self.songs.get(i) {
+                self.cfg.last_playing = Some(song.path.to_string_lossy().into_owned());
+                self.cfg.last_position = self.position.max(0.0);
+            }
+        }
         self.cfg.save();
     }
 }

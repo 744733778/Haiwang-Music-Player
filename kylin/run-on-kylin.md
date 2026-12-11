@@ -14,7 +14,7 @@
 sudo dpkg -r haiwang-music 2>/dev/null || true
 
 # 离线直接安装（Depends 仅 glibc/libgcc/显卡驱动栈，桌面机均已具备）
-sudo dpkg -i hwplayer_0.1.0-11_amd64.deb
+sudo dpkg -i hwplayer_0.1.0-12_amd64.deb
 
 # 运行：应用菜单里选「hwplayer」，或命令行
 hwplayer
@@ -30,6 +30,12 @@ sudo dpkg -P hwplayer
 - 安装内容：`/opt/hwplayer/`（程序 + 私有库 + 字体）、`/usr/bin/hwplayer`(启动器)、desktop、图标、文档；**不向 `/usr/lib`、`/lib`、`/etc/ld.so*` 写入任何文件**，不做 ldconfig/服务操作。
 - 若 `dpkg -i` 提示缺 `libgl1/libegl1/libdrm2/libgbm1`：说明该机是精简系统、未装显卡 GL 栈。这类机器本来也无法渲染界面；请先装好显卡驱动（风华/Mesa），或改用 AppImage。
 - 若系统缺 libmpv **不影响**本 deb —— libmpv 已随包内置（`/opt/hwplayer/lib`）。
+
+### 行为修复（0.1.0-12）
+
+进度条会随窗口拉长；列表顺序记住上次的、只有手动点「打乱」才变；重新打开会从上次
+的歌曲和进度接着播；播放中的曲目自动滚到可见处；中文文件名/歌手乱码已修复（首次
+升级会重扫一次曲库）。
 
 ### UI 视觉美化（0.1.0-11 新增）
 

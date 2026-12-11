@@ -114,6 +114,15 @@ pub struct Config {
     /// 每按一次 ↑/↓ 调整多少音量
     #[serde(default = "default_volume_step")]
     pub hotkey_volume_step: f32,
+    /// 上次正在播放的歌曲路径（绝对路径），用于下次打开接着播
+    #[serde(default)]
+    pub last_playing: Option<String>,
+    /// 上次播放到的位置（秒）
+    #[serde(default)]
+    pub last_position: f64,
+    /// 上次打乱前的原始顺序；存盘后重启还能「恢复原顺序」
+    #[serde(default)]
+    pub original_order: Option<Vec<PathBuf>>,
     /// 配置版本：老版本缺字段时的迁移用
     #[serde(default)]
     pub version: u32,
@@ -145,6 +154,9 @@ impl Default for Config {
             loudness: LoudnessCfg::default(),
             hotkey_enabled: true,
             hotkey_volume_step: 5.0,
+            last_playing: None,
+            last_position: 0.0,
+            original_order: None,
             version: CONFIG_VERSION,
         }
     }

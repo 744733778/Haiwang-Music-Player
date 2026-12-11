@@ -14,14 +14,14 @@
 | 文件 | 说明 |
 |------|------|
 | `artifacts/hwplayer-x86_64.AppImage` | **主交付物**：可直接在银河麒麟上运行的 AppImage（约 87MB，已内置 libmpv/ffmpeg、GTK/XCB 依赖、中文字体）|
-| `artifacts/hwplayer_0.1.0-11_amd64.deb` | **deb 离线自包含安装包**（约 72MB）：libmpv+ffmpeg 全链、X11/xcb/wayland、字体栈、alsa/jack 等运行时库均内置到 `/opt/hwplayer`；离线机 `dpkg -i` 即可装（Depends 仅需 glibc/libgcc/显卡驱动栈）|
+| `artifacts/hwplayer_0.1.0-12_amd64.deb` | **deb 离线自包含安装包**（约 72MB）：libmpv+ffmpeg 全链、X11/xcb/wayland、字体栈、alsa/jack 等运行时库均内置到 `/opt/hwplayer`；离线机 `dpkg -i` 即可装（Depends 仅需 glibc/libgcc/显卡驱动栈）|
 | `artifacts/hwplayer` | 编译出的原始 ELF（未打包 glibc，最高 GLIBC 需求 2.30 ≤ 2.31）|
 | `artifacts/glibc_check.txt` | GLIBC 版本需求校验结论（兼容麒麟）|
 | `assets/linuxdeploy-x86_64.AppImage` | 离线打包工具（linuxdeploy）|
 | `assets/runtime-x86_64` | 离线 type2 runtime（appimagetool 打包用，免联网下载）|
 | `assets/icon.png` / `icon_256.png` | 程序图标（256x256 为 AppImage 规范所需尺寸）|
 
-> **版本说明**：`0.1.0-11` UI 美化为深色+薄荷绿主题；`0.1.0-10` 设置窗口改为四标签分页；`0.1.0-9` 新增「一键清除程序数据」按钮（解决换机/旧版残留导致读不到歌）；`0.1.0-8` 修复「打开很慢」——播放列表现在会缓存到 `~/.config/hwplayer/library.json`，启动时**秒开显示上次的曲库**，后台再做增量扫描（只对新增/改动文件读标签）。`0.1.0-7` 增加了 `Esc` 全局退出热键；`0.1.0-6` 移植了等响度安全增益。详见下方[更新记录](#更新记录)。
+> **版本说明**：`0.1.0-12` 修复进度条宽度/列表顺序/播放进度记忆/中文乱码；`0.1.0-11` UI 美化为深色+薄荷绿主题；`0.1.0-10` 设置窗口改为四标签分页；`0.1.0-9` 新增「一键清除程序数据」按钮（解决换机/旧版残留导致读不到歌）；`0.1.0-8` 修复「打开很慢」——播放列表现在会缓存到 `~/.config/hwplayer/library.json`，启动时**秒开显示上次的曲库**，后台再做增量扫描（只对新增/改动文件读标签）。`0.1.0-7` 增加了 `Esc` 全局退出热键；`0.1.0-6` 移植了等响度安全增益。详见下方[更新记录](#更新记录)。
 
 > **兼容性结论**：主程序最高仅需求 `GLIBC_2.30`，低于麒麟 V10 SP1 的 `glibc 2.31`；AppImage **未打包 glibc**（运行时使用系统 glibc），符合发行版兼容目标。
 
@@ -52,10 +52,10 @@ chmod +x hwplayer-x86_64.AppImage
 
 ```bash
 # 离线机直接安装（Depends 仅需 glibc/libgcc/显卡驱动栈，桌面机均已具备）
-sudo dpkg -i hwplayer_0.1.0-11_amd64.deb
+sudo dpkg -i hwplayer_0.1.0-12_amd64.deb
 
 # 也可用 apt（本地文件）
-sudo apt install ./hwplayer_0.1.0-11_amd64.deb
+sudo apt install ./hwplayer_0.1.0-12_amd64.deb
 
 # 运行：应用菜单「海王音乐播放器」，或命令行
 hwplayer
@@ -101,7 +101,7 @@ haiwang/
 │   └── patch_eframe.py         # (备查) 曾尝试彻底移除 egui-wgpu 的方案，最终因 eframe 需 edition2024 未采用
 └── artifacts/                  # 构建产物与日志
     ├── hwplayer-x86_64.AppImage
-    ├── hwplayer_0.1.0-11_amd64.deb
+    ├── hwplayer_0.1.0-12_amd64.deb
     ├── hwplayer
     ├── glibc_check.txt
     └── *.log
@@ -111,7 +111,13 @@ haiwang/
 
 ## 更新记录
 
-### 0.1.0-11（当前）
+### 0.1.0-12（当前）
+
+**行为修复四则**：① 进度条随窗口一起拉长；② 列表顺序持久化——只有手动点「打乱」
+才重排，后台扫描只增删不打乱；③ 记住上次播放的歌曲与进度，打开接着播；④ 播放中
+的曲目自动滚到列表可见处。另修复中文文件名/歌手/专辑的 GBK 乱码（首次会重扫一次）。
+
+### 0.1.0-11
 
 **UI 视觉美化**：参考 LX Music（Fluent Dark）与 YesPlayMusic，换成深色炭灰 +
 薄荷绿主题——圆角卡片、主按钮薄荷绿高亮、选中项高亮、层次更清晰。功能逻辑
@@ -357,7 +363,7 @@ docker run --rm -v "$PWD/out:/out" ubuntu:20.04 bash -c '
   bash /scripts/collect_libs.sh /out/libset /out/wqy-zenhei.ttc'   # 需挂载 scripts/
 # 2) 用该库集装配离线 deb（宿主执行即可）
 LIB_SRC="$PWD/out/libset" FONT_SRC="$PWD/out/wqy-zenhei.ttc" bash scripts/build_deb.sh
-# 产物: artifacts/hwplayer_0.1.0-11_amd64.deb
+# 产物: artifacts/hwplayer_0.1.0-12_amd64.deb
 ```
 
 ---

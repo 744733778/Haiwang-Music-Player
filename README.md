@@ -6,7 +6,7 @@
 
 <p align="center">libmpv + egui 写的桌面音乐播放器 · 纯本地 · Windows 解压即用 · 也可跑在银河麒麟 / Linux</p>
 
-<p align="center"><b>当前版本 0.1.0-12</b> —— 修复进度条宽度 / 列表顺序 / 断点续播 / 中文乱码</p>
+<p align="center"><b>当前版本 0.1.0-13</b> —— Windows 版修复韩文显示方框（补充韩文字体回退）</p>
 
 ---
 
@@ -16,15 +16,23 @@
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-12.zip` | 解压即用，内含 `rust-music.exe` + `libmpv-2.dll` + `icon.png` |
-| 银河麒麟 V10 SP1 (x86_64) | `hwplayer_0.1.0-12_amd64.deb` | **离线自包含**，`dpkg -i` 装完即用，无需预装 libmpv |
+| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-13.zip` | 解压即用，内含 `rust-music.exe` + `libmpv-2.dll` + `icon.png`；修复韩文方框 |
+| 银河麒麟 V10 SP1 (x86_64) | `hwplayer_0.1.0-12_amd64.deb` | **离线自包含**，`dpkg -i` 装完即用，无需预装 libmpv（与 0.1.0-12 相同，本版仅 Windows 字体修复） |
 | 银河麒麟 / 其它 Linux | `hwplayer-x86_64.AppImage` | 免安装单文件，跑前 `chmod +x` |
-| 排障 / 二次开发 | `hwplayer-linux-x86_64.elf`、`hwplayer-0.1.0-12.patch`、`SHA256SUMS` | 原始 ELF、完整补丁、校验值 |
+| 排障 / 二次开发 | `hwplayer-linux-x86_64.elf`、`hwplayer-0.1.0-12.patch`、`SHA256SUMS` | 原始 ELF、完整补丁、校验值（麒麟产物沿用 0.1.0-12） |
 
 都在 [Releases](../../releases) 里。
 
 - **项目图标**：`icon.png`
 - **麒麟 / Linux 版说明**：构建方式、依赖取舍、排障见 [`kylin/README.md`](kylin/README.md) 与 [`kylin/run-on-kylin.md`](kylin/run-on-kylin.md)
+
+### 0.1.0-13 更新（Windows 韩文字体修复）
+
+Windows 版实测韩文歌词/歌名显示成方框：主窗口只加载了微软雅黑 `msyh.ttc`，而微软雅黑**不含 Hangul 字形**（`GetGlyphIndicesW` 验证 "한글노래가사" 6/6 全部缺字）；桌面歌词窗也硬编码了 `Microsoft YaHei`。
+
+- `src/main.rs`：字体加载改为**按优先级的中/韩/日回退链**（中文微软雅黑 → 韩文 Malgun Gothic → 日文 Yu Gothic），利用 egui 逐字回退机制；`HWPLAYER_DEBUG=1` 会打印 `[font] loaded N fallback font(s)`。
+- `src/lyric_win32.rs`：桌面歌词窗按行检测 Hangul，含韩文时改用 `Malgun Gothic`（同时含汉字，中韩混排也正常），其余行仍用微软雅黑。
+- 麒麟 / Linux 产物未变（NotoSansCJK 已覆盖韩文），无需重新下载。
 
 ### 0.1.0-12 更新
 

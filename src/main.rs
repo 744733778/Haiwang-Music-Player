@@ -46,48 +46,87 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// 加载一个中文字体，否则歌词/歌名会显示成方块。
+/// 加载中/韩/日字体回退链，否则中文/韩文歌词与歌名会显示成方块。
+///
+/// egui 的 `families` 是按优先级排列的字体列表：查找字形时从前到后依次尝试，
+/// 前一个字体缺字就会回退到下一个。每组只取第一个存在的字体，避免一次加载
+/// 太多大字体；微软雅黑不含 Hangul，必须额外挂 Malgun Gothic 才能显示韩文。
 fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
-    let candidates: Vec<String> = if cfg!(windows) {
+    // 每组依次是：中文主字体、韩文字体、日文字体（均按优先级）
+    let groups: Vec<Vec<String>> = if cfg!(windows) {
         vec![
-            "C:/Windows/Fonts/msyh.ttc".to_string(),
-            "C:/Windows/Fonts/msyhbd.ttc".to_string(),
-            "C:/Windows/Fonts/simhei.ttf".to_string(),
-            "C:/Windows/Fonts/simsun.ttc".to_string(),
-            "C:/Windows/Fonts/Deng.ttf".to_string(),
+            vec![
+                "C:/Windows/Fonts/msyh.ttc".to_string(),
+                "C:/Windows/Fonts/msyhbd.ttc".to_string(),
+                "C:/Windows/Fonts/simhei.ttf".to_string(),
+                "C:/Windows/Fonts/simsun.ttc".to_string(),
+                "C:/Windows/Fonts/Deng.ttf".to_string(),
+            ],
+            vec![
+                "C:/Windows/Fonts/malgun.ttf".to_string(),
+                "C:/Windows/Fonts/malgunbd.ttf".to_string(),
+                "C:/Windows/Fonts/batang.ttf".to_string(),
+                "C:/Windows/Fonts/gulim.ttc".to_string(),
+            ],
+            vec![
+                "C:/Windows/Fonts/YuGothM.ttc".to_string(),
+                "C:/Windows/Fonts/meiryo.ttc".to_string(),
+            ],
         ]
     } else {
-        let mut v: Vec<String> = Vec::new();
+        let mut cjk = Vec::new();
         if let Ok(appdir) = std::env::var("APPDIR") {
-            v.push(format!("{}/usr/share/fonts/wqy-zenhei.ttc", appdir));
+            cjk.push(format!("{}/usr/share/fonts/wqy-zenhei.ttc", appdir));
         }
-        v.extend([
+        cjk.extend([
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(),
             "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf".to_string(),
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc".to_string(),
             "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".to_string(),
             "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc".to_string(),
-            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc".to_string(),
         ]);
-        v
+        // 文泉驿只覆盖中日韩汉字，不含完整 Hangul；NotoSansCJK 才覆盖韩文。
+        // 把 NotoSansCJK 排在文泉驿前面，并在后面单独补一个韩文字体回退。
+        vec![
+            cjk,
+            vec![
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(),
+                "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc".to_string(),
+                "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf".to_string(),
+                "/usr/share/fonts/truetype/nanum/NanumGothic.ttf".to_string(),
+            ],
+        ]
     };
 
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "cjk".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                fonts
-                    .families
-                    .entry(family)
-                    .or_default()
-                    .insert(0, "cjk".to_owned());
+    let mut loaded: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (group_idx, group) in groups.iter().enumerate() {
+        for path in group {
+            if seen.iter().any(|p| p == path) {
+                continue;
             }
-            break;
+            if let Ok(bytes) = std::fs::read(path) {
+                let name = format!("cjk-{group_idx}");
+                fonts.font_data.insert(
+                    name.clone(),
+                    std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                loaded.push(name);
+                seen.push(path.clone());
+                break;
+            }
         }
+    }
+
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        let list = fonts.families.entry(family).or_default();
+        list.splice(0..0, loaded.iter().cloned());
+    }
+
+    if std::env::var_os("HWPLAYER_DEBUG").is_some() {
+        eprintln!("[font] loaded {} fallback font(s): {}", loaded.len(), loaded.join(", "));
     }
 
     ctx.set_fonts(fonts);

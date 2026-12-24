@@ -388,16 +388,31 @@ fn encode(s: &str) -> Vec<u16> {
 
 // ---------------------------------------------------------------- 绘制
 
+/// 检测文本是否含韩文（Hangul 音节 / 字母 / 兼容 Jamo）。
+/// GDI 的 TextOutW 对指定字体缺字不会自动回退到韩文字体，需要显式换字体。
+fn has_hangul(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c as u32,
+            0x1100..=0x11FF | // Hangul Jamo
+            0x3130..=0x318F | // Hangul Compatibility Jamo
+            0xA960..=0xA97F | // Hangul Jamo Extended-A
+            0xAC00..=0xD7A3 | // Hangul Syllables
+            0xD7B0..=0xD7FF) // Hangul Jamo Extended-B
+    })
+}
+
 struct Fonts {
-    map: HashMap<i32, HFONT>,
+    map: HashMap<(i32, bool), HFONT>,
 }
 
 impl Fonts {
-    fn get(&mut self, px: i32) -> HFONT {
-        if let Some(f) = self.map.get(&px) {
+    fn get(&mut self, px: i32, hangul: bool) -> HFONT {
+        let key = (px, hangul);
+        if let Some(f) = self.map.get(&key) {
             return *f;
         }
-        let face = encode("Microsoft YaHei");
+        // 微软雅黑不含 Hangul，韩文行改用系统自带的 Malgun Gothic（同时含汉字，中韩混排也正常）
+        let face = encode(if hangul { "Malgun Gothic" } else { "Microsoft YaHei" });
         let f = unsafe {
             windows_sys::Win32::Graphics::Gdi::CreateFontW(
                 -px,
@@ -417,7 +432,7 @@ impl Fonts {
                 face.as_ptr(),
             )
         };
-        self.map.insert(px, f);
+        self.map.insert(key, f);
         f
     }
 }
@@ -528,7 +543,7 @@ unsafe fn render(hwnd: HWND, sh: &Shared) {
             continue;
         }
         let fpx = (l.size * scale).round() as i32;
-        let font = fonts.get(fpx.max(8));
+        let font = fonts.get(fpx.max(8), has_hangul(&l.text));
         let old_font = SelectObject(mem_dc, font);
         let utf16: Vec<u16> = l.text.encode_utf16().collect();
         let mut sz: SIZE = std::mem::zeroed();

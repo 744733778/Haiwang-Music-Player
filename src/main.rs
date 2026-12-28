@@ -10,6 +10,8 @@ mod lyrics;
 mod lyrics_online;
 #[cfg(windows)]
 mod lyric_win32;
+#[cfg(windows)]
+mod taskbar_win32;
 mod mpv;
 mod theme;
 

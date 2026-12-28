@@ -134,6 +134,9 @@ pub struct App {
     /// 全局热键：首帧才注册（此时 egui Context 就绪，且确定在主线程）
     hotkeys: crate::hotkeys::Hotkeys,
     hotkey_ready: bool,
+    /// Windows 任务栏缩略图三按钮（上一曲 / 播放暂停 / 下一曲）
+    #[cfg(windows)]
+    taskbar: crate::taskbar_win32::TaskbarButtons,
     /// 各动作上次触发时间，用于去抖（连按 ←/→ 不会连跳十几首）
     hotkey_last: [Option<Instant>; 5],
     /// 音量改动攒 800ms 再写配置，避免按住 ↑/↓ 时狂写磁盘
@@ -200,6 +203,8 @@ impl App {
             track_started_at: Instant::now(),
             hotkeys: crate::hotkeys::Hotkeys::inactive("等待初始化"),
             hotkey_ready: false,
+            #[cfg(windows)]
+            taskbar: crate::taskbar_win32::TaskbarButtons::new(),
             hotkey_last: [None; 5],
             volume_dirty_at: None,
             show_settings: false,
@@ -1265,7 +1270,13 @@ impl App {
     }
 
     fn draw_center(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::theme::BG)
+                    .inner_margin(8.0),
+            )
+            .show(ctx, |ui| {
             let (title, artist) = match self.current {
                 Some(i) => (
                     self.songs[i].title.clone(),
@@ -2264,7 +2275,20 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_hotkeys(ctx);
+        #[cfg(windows)]
+        self.taskbar.install(ctx);
         self.poll_mpv();
+        #[cfg(windows)]
+        {
+            self.taskbar.set_playing(self.playing);
+            for a in self.taskbar.drain() {
+                match a {
+                    crate::taskbar_win32::Action::Prev => self.prev(),
+                    crate::taskbar_win32::Action::TogglePlay => self.toggle_play(),
+                    crate::taskbar_win32::Action::Next => self.next(),
+                }
+            }
+        }
         self.remember_progress();
         self.poll_download();
         self.poll_loudness();

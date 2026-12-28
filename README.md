@@ -6,7 +6,7 @@
 
 <p align="center">libmpv + egui 写的桌面音乐播放器 · 纯本地 · Windows 解压即用 · 也可跑在银河麒麟 / Linux</p>
 
-<p align="center"><b>当前版本 0.1.0-14</b> —— Windows 全局热键修复 + 歌词配色协调 + 自定义颜色反色修复</p>
+<p align="center"><b>当前版本 0.1.0-14</b> —— Windows 全局热键 / 深色主题 / 任务栏按钮 / EXE 图标 / 配色修复</p>
 
 ---
 
@@ -16,7 +16,7 @@
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-14.zip` | 解压即用，内含 `rust-music.exe` + `libmpv-2.dll` + `icon.png`；修复全局热键、配色与自定义颜色 |
+| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-14.zip` | 解压即用，内含 `rust-music.exe`（已嵌入图标）+ `libmpv-2.dll` + `icon.png`；热键/主题/任务栏/配色修复 |
 | 银河麒麟 V10 SP1 (x86_64) | `hwplayer_0.1.0-12_amd64.deb` | **离线自包含**，`dpkg -i` 装完即用，无需预装 libmpv（与 0.1.0-12 相同，本版仅 Windows 修复） |
 | 银河麒麟 / 其它 Linux | `hwplayer-x86_64.AppImage` | 免安装单文件，跑前 `chmod +x` |
 | 排障 / 二次开发 | `hwplayer-linux-x86_64.elf`、`hwplayer-0.1.0-12.patch`、`SHA256SUMS` | 原始 ELF、完整补丁、校验值（麒麟产物沿用 0.1.0-12） |
@@ -26,9 +26,12 @@
 - **项目图标**：`icon.png`
 - **麒麟 / Linux 版说明**：构建方式、依赖取舍、排障见 [`kylin/README.md`](kylin/README.md) 与 [`kylin/run-on-kylin.md`](kylin/run-on-kylin.md)
 
-### 0.1.0-14 更新（Windows 热键 / 配色 / 自定义颜色）
+### 0.1.0-14 更新（Windows 热键 / 主题 / 任务栏 / 图标 / 配色）
 
 - **全局热键恢复**：此前 Windows 上 `RegisterHotKey` 虽然成功，但 `GlobalHotKeyManager` 建在主线程，eframe/winit 的窗口循环不会泵 global-hotkey 隐藏消息窗口的 `WM_HOTKEY`，于是只有窗口内方向键生效。参考 [`744733778/txt-reader`](https://github.com/744733778/txt-reader)，改为在**专用 `hotkey-pump` 线程**里创建管理器、注册热键并运行 `GetMessageW` 消息泵，事件消费也在同线程；窗口失焦/最小化时 ↑/↓ 音量、←/→ 切歌、Esc 退出均生效。关闭热键时投递 `WM_QUIT` 让该线程注销热键并退出，切换开关不泄漏线程。
+- **主界面大面积白色修复**：egui 0.32 会跟随 Windows 浅色系统主题切到 Light style，而 `theme::apply` 只设置了当前 theme 的 visuals；顶栏/侧栏/底栏都显式填了深色，唯独中央歌词面板用 `style.visuals.panel_fill`，结果整块变成白色、标题几乎看不见。现在锁定 `Theme::Dark` 并给 Dark/Light 两套 style 都写入深色 visuals，同时给中央面板显式深色底，全界面统一深色炭灰 + 薄荷绿。
+- **任务栏缩略图三按钮**：用 `ITaskbarList3::ThumbBarAddButtons` 在任务栏悬停缩略图上加「上一曲 / 播放暂停 / 下一曲」三个按钮，点击经 WndProc 子类化转成动作队列；播放/暂停图标随播放状态实时更新，任务栏重启会自动重注册（`src/taskbar_win32.rs`）。
+- **EXE 自身图标**：`build.rs` 用 `windres` 把 `icon.ico`（由 `icon.png` 生成，16~256px 多尺寸）编成资源链进 exe，并显式 `WM_SETICON` 设置窗口图标。资源管理器、标题栏、任务栏现在都显示「海王」图标，不再只靠随包 png。
 - **默认歌词配色更协调**：已唱由蓝色 `#3B82F6` 改为与主题统一的薄荷绿 `#4AD295`，未唱由纯白 `#F2F2F2` 降到柔和浅灰蓝 `#B8C5CE`，翻译 `#8A9AA6`，降低白字压黑底的强反差。配置版本升到 `v3`，**仅自动升级仍在使用旧默认三色的用户**，自定义过的颜色原样保留。
 - **自定义颜色反色修复**：桌面歌词窗的 32 位 DIB 字节序是 BGRA，着色时误把 R 写进 B 通道、B 写进 R 通道，导致自定义色红蓝互换（例如蓝色显示成橙色）。已按 BGRA 正确写回，设置里选什么颜色就显示什么颜色。
 

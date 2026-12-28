@@ -21,7 +21,13 @@ pub const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(146, 156, 166); // �
 pub const TEXT_FAINT: egui::Color32 = egui::Color32::from_rgb(108, 118, 128); // 更弱的提示
 
 /// 应用全局主题。在 eframe 创建 Context 后调用一次即可。
+///
+/// egui 0.32 起分 Dark / Light 两套 style，并会按 Windows 系统主题切换当前 theme。
+/// 本程序是固定深色主题：必须同时锁定 theme 并给两套 style 都写入深色 visuals，
+/// 否则系统为浅色时 CentralPanel 等未显式设 fill 的区域会变成整片白色。
 pub fn apply(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+
     // ---- 布局间距与字号 ----
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);
@@ -41,7 +47,8 @@ pub fn apply(ctx: &egui::Context) {
         egui::TextStyle::Button,
         egui::FontId::new(14.0, egui::FontFamily::Proportional),
     );
-    ctx.set_style(style);
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 
     // ---- 颜色 / 圆角 ----
     let mut visuals = ctx.style().visuals.clone();
@@ -111,5 +118,6 @@ pub fn apply(ctx: &egui::Context) {
         color: egui::Color32::from_black_alpha(120),
     };
 
-    ctx.set_visuals(visuals);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
 }

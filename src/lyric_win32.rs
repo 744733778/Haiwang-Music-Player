@@ -585,9 +585,12 @@ unsafe fn render(hwnd: HWND, sh: &Shared) {
                 let sa = a as u32;
                 let ba = solid_a as u32;
                 let out_a = sa + ba * (255 - sa) / 255;
-                surface[i] = (c[0] as u32 * sa / 255) as u8;
+                // 32 位 DIB 内存字节序是 BGRA：surface[i]=B、[i+1]=G、[i+2]=R、[i+3]=A。
+                // 必须把 c[2](B) 写到 i、c[0](R) 写到 i+2；之前顺序写反，导致自定义颜色
+                // 红蓝互换（例如蓝色 #3B82F6 实际显示成橙色 #F6823B）。
+                surface[i] = (c[2] as u32 * sa / 255) as u8;
                 surface[i + 1] = (c[1] as u32 * sa / 255) as u8;
-                surface[i + 2] = (c[2] as u32 * sa / 255) as u8;
+                surface[i + 2] = (c[0] as u32 * sa / 255) as u8;
                 surface[i + 3] = out_a.min(255) as u8;
             }
         }

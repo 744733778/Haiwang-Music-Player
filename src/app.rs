@@ -1764,7 +1764,8 @@ impl App {
         ui.label(
             egui::RichText::new(
                 "↑ 音量加，↓ 音量减，← 上一首，→ 下一首，Esc 退出程序。\
-                 X11 下用 XGrabKey 注册，窗口不在前台也生效。\
+                 Linux/X11 用 XGrabKey 注册，Windows 用独立消息泵 + RegisterHotKey，\
+                 窗口不在前台也生效。\
                  注意：运行期间这些键会被本程序独占，其他程序收不到；\
                  不需要时请关掉（关掉后仅在窗口内可用）。",
             )

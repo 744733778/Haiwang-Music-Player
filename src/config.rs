@@ -38,9 +38,10 @@ impl Default for LyricWin {
             visible: true,
             show_translation: true,
             show_next: true,
-            sung: [0x3b, 0x82, 0xf6],
-            unsung: [0xf2, 0xf2, 0xf2],
-            translation: [0xc8, 0xc8, 0xc8],
+            // 默认歌词配色与 theme::MINT 薄荷绿协调，避免纯白字压在深色界面/黑底上反差过强
+            sung: [0x4a, 0xd2, 0x95],
+            unsung: [0xb8, 0xc5, 0xce],
+            translation: [0x8a, 0x9a, 0xa6],
             background_alpha: 0,
         }
     }
@@ -138,7 +139,12 @@ fn default_volume_step() -> f32 {
 
 /// 当前配置版本。v2：桌面歌词窗改成 Win32 分层窗口，旧版存下的
 /// `background_alpha=255`（当时没得选）要重置成 0（全透明），否则升级后还是黑底。
-const CONFIG_VERSION: u32 = 2;
+/// v3：默认歌词配色从「高反差蓝+纯白」升级为薄荷绿+柔和浅灰，降低对比度；
+/// 只迁移仍在使用旧默认三色的用户，自定义过的颜色原样保留。
+const CONFIG_VERSION: u32 = 3;
+const OLD_DEFAULT_SUNG: [u8; 3] = [0x3b, 0x82, 0xf6];
+const OLD_DEFAULT_UNSUNG: [u8; 3] = [0xf2, 0xf2, 0xf2];
+const OLD_DEFAULT_TRANSLATION: [u8; 3] = [0xc8, 0xc8, 0xc8];
 
 impl Default for Config {
     fn default() -> Self {
@@ -214,8 +220,20 @@ impl Config {
         }
         if self.version < 2 {
             self.lyric.background_alpha = 0;
-            self.version = CONFIG_VERSION;
         }
+        if self.version < 3 {
+            let def = LyricWin::default();
+            if self.lyric.sung == OLD_DEFAULT_SUNG {
+                self.lyric.sung = def.sung;
+            }
+            if self.lyric.unsung == OLD_DEFAULT_UNSUNG {
+                self.lyric.unsung = def.unsung;
+            }
+            if self.lyric.translation == OLD_DEFAULT_TRANSLATION {
+                self.lyric.translation = def.translation;
+            }
+        }
+        self.version = CONFIG_VERSION;
         self.lyric.font_size = self.lyric.font_size.clamp(12.0, 96.0);
         self.lyric.width = self.lyric.width.clamp(240.0, 3000.0);
         self.lyric.height = self.lyric.height.clamp(60.0, 800.0);

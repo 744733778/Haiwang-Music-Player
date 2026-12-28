@@ -6,7 +6,7 @@
 
 <p align="center">libmpv + egui 写的桌面音乐播放器 · 纯本地 · Windows 解压即用 · 也可跑在银河麒麟 / Linux</p>
 
-<p align="center"><b>当前版本 0.1.0-13</b> —— Windows 版修复韩文显示方框（补充韩文字体回退）</p>
+<p align="center"><b>当前版本 0.1.0-14</b> —— Windows 全局热键修复 + 歌词配色协调 + 自定义颜色反色修复</p>
 
 ---
 
@@ -16,8 +16,8 @@
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-13.zip` | 解压即用，内含 `rust-music.exe` + `libmpv-2.dll` + `icon.png`；修复韩文方框 |
-| 银河麒麟 V10 SP1 (x86_64) | `hwplayer_0.1.0-12_amd64.deb` | **离线自包含**，`dpkg -i` 装完即用，无需预装 libmpv（与 0.1.0-12 相同，本版仅 Windows 字体修复） |
+| Windows 7 / 10 / 11 (64 位) | `haiwang-music-player-win64-0.1.0-14.zip` | 解压即用，内含 `rust-music.exe` + `libmpv-2.dll` + `icon.png`；修复全局热键、配色与自定义颜色 |
+| 银河麒麟 V10 SP1 (x86_64) | `hwplayer_0.1.0-12_amd64.deb` | **离线自包含**，`dpkg -i` 装完即用，无需预装 libmpv（与 0.1.0-12 相同，本版仅 Windows 修复） |
 | 银河麒麟 / 其它 Linux | `hwplayer-x86_64.AppImage` | 免安装单文件，跑前 `chmod +x` |
 | 排障 / 二次开发 | `hwplayer-linux-x86_64.elf`、`hwplayer-0.1.0-12.patch`、`SHA256SUMS` | 原始 ELF、完整补丁、校验值（麒麟产物沿用 0.1.0-12） |
 
@@ -25,6 +25,12 @@
 
 - **项目图标**：`icon.png`
 - **麒麟 / Linux 版说明**：构建方式、依赖取舍、排障见 [`kylin/README.md`](kylin/README.md) 与 [`kylin/run-on-kylin.md`](kylin/run-on-kylin.md)
+
+### 0.1.0-14 更新（Windows 热键 / 配色 / 自定义颜色）
+
+- **全局热键恢复**：此前 Windows 上 `RegisterHotKey` 虽然成功，但 `GlobalHotKeyManager` 建在主线程，eframe/winit 的窗口循环不会泵 global-hotkey 隐藏消息窗口的 `WM_HOTKEY`，于是只有窗口内方向键生效。参考 [`744733778/txt-reader`](https://github.com/744733778/txt-reader)，改为在**专用 `hotkey-pump` 线程**里创建管理器、注册热键并运行 `GetMessageW` 消息泵，事件消费也在同线程；窗口失焦/最小化时 ↑/↓ 音量、←/→ 切歌、Esc 退出均生效。关闭热键时投递 `WM_QUIT` 让该线程注销热键并退出，切换开关不泄漏线程。
+- **默认歌词配色更协调**：已唱由蓝色 `#3B82F6` 改为与主题统一的薄荷绿 `#4AD295`，未唱由纯白 `#F2F2F2` 降到柔和浅灰蓝 `#B8C5CE`，翻译 `#8A9AA6`，降低白字压黑底的强反差。配置版本升到 `v3`，**仅自动升级仍在使用旧默认三色的用户**，自定义过的颜色原样保留。
+- **自定义颜色反色修复**：桌面歌词窗的 32 位 DIB 字节序是 BGRA，着色时误把 R 写进 B 通道、B 写进 R 通道，导致自定义色红蓝互换（例如蓝色显示成橙色）。已按 BGRA 正确写回，设置里选什么颜色就显示什么颜色。
 
 ### 0.1.0-13 更新（Windows 韩文字体修复）
 
@@ -54,7 +60,7 @@ Windows 版实测韩文歌词/歌名显示成方框：主窗口只加载了微�
 - **0.1.0-8 · 曲库缓存秒开**：修「每次打开都要重扫、启动很慢」。扫描本来就在后台线程，真正的问题是播放列表从不保存。现在扫描结果写到 `library.json`（路径 + 标签 + 大小/mtime 签名），启动时立即读回显示，列表秒开；后台只对新增/改动的文件读 `lofty`，删除的文件自动剔除。写盘用「临时文件 + rename」原子替换。`HWPLAYER_DEBUG=1` 会打印 `[scan] 耗时, N songs (old cache M)`。
 - **0.1.0-7 · Esc 全局退出**：与方向键共用 `global-hotkey 0.6`，窗口失焦 / 最小化 / 别的程序在前台时按 Esc 都能退出；退出前先写盘音量与设置。输入框聚焦时 Esc 归输入框，长按 500ms 去抖，注册失败自动退回窗口内 Esc。
 
-> ⚠️ **方向键和 Esc 都是无修饰键注册的，运行期间会被本程序独占**，其他程序收不到。代码里没有平台门，Windows 上同样会注册（实测 `RegisterHotKey` 成功）。不需要时到「设置 → 热键」关掉。
+> ⚠️ **方向键和 Esc 都是无修饰键注册的，运行期间会被本程序独占**，其他程序收不到。Linux/X11 用 `XGrabKey`，Windows 自 0.1.0-14 起由独立消息泵 + `RegisterHotKey` 驱动（此前仅注册成功、WM_HOTKEY 未被泵出，导致后台失效）。不需要时到「设置 → 热键」关掉。
 
 #### 历史版本
 
